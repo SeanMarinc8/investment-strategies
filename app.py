@@ -554,7 +554,16 @@ elif page == 'Intraday Trader':
         show_table(holdings_from_snapshot(snaps, lab.DAY_BOT), 230)
     with b:
         st.markdown('**Recent executions**')
-        show_table(bot_trades.head(40), 280)
+        recent_executions = bot_trades.head(40).copy()
+        if 'executed_at' in recent_executions.columns:
+            recent_executions['executed_at'] = (
+                pd.to_datetime(recent_executions['executed_at'], errors='coerce', utc=True)
+                .dt.tz_convert('America/Chicago')
+                .dt.strftime('%m/%d/%Y %I:%M %p %Z')
+                .fillna('')
+            )
+            recent_executions = recent_executions.rename(columns={'executed_at': 'Executed at (Central)'})
+        show_table(recent_executions, 280)
     st.subheader('Live momentum scan')
     watchlist = tuple(lab.MODELS.get(lab.DAY_BOT, {}).get('tickers', []))
     if st.button('Refresh five-minute scan'):
