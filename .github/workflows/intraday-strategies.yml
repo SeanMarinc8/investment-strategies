@@ -1,13 +1,6 @@
-
 name: Intraday Strategy Monitor
 
 on:
-  schedule:
-    # Run every 15 minutes on weekdays.
-    # Python checks actual Eastern market hours.
-    - cron: '*/15 13-21 * * 1-5'
-
-  # Allows you to run it manually from GitHub Actions
   workflow_dispatch:
 
 permissions:
