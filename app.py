@@ -547,6 +547,58 @@ elif page == 'Intraday Trader':
         chart(strategy_series(snaps, [lab.DAY_BOT]), 'Intraday bot paper equity · daily closing snapshots', 340)
     else:
         st.info('No intraday equity snapshots have been recorded yet.')
+    @st.fragment(run_every="60s")
+    def last_24_hours_chart():
+        st.subheader('Intraday Trader — Last 24 Hours')
+        now = pd.Timestamp.now(tz='UTC')
+        cutoff = now - pd.Timedelta(hours=24)
+        try:
+            with engine.connect() as conn:
+                points = pd.read_sql_query(text("""
+                    SELECT decided_at, equity, action, reason
+                    FROM lab_decisions
+                    WHERE strategy = :strategy AND decided_at >= :cutoff
+                      AND decided_at <= :now AND equity IS NOT NULL
+                    ORDER BY decided_at, id
+                """), conn, params={'strategy': lab.DAY_BOT, 'cutoff': cutoff.to_pydatetime(), 'now': now.to_pydatetime()})
+                executions = pd.read_sql_query(text("""
+                    SELECT executed_at, ticker, side
+                    FROM lab_trades WHERE strategy = :strategy
+                    AND executed_at >= :cutoff AND executed_at <= :now
+                    ORDER BY executed_at
+                """), conn, params={'strategy': lab.DAY_BOT, 'cutoff': cutoff.to_pydatetime(), 'now': now.to_pydatetime()})
+        except Exception as exc:
+            st.warning(f'Unable to load intraday history ({type(exc).__name__}).')
+            return
+        points['decided_at'] = pd.to_datetime(points['decided_at'], utc=True, errors='coerce')
+        points['equity'] = pd.to_numeric(points['equity'], errors='coerce')
+        points = points.dropna(subset=['decided_at', 'equity']).sort_values('decided_at')
+        points = points[np.isfinite(points['equity'])]
+        if points.empty:
+            st.info('No saved bot valuations in the last 24 hours. New points appear after successful trading runs.')
+            return
+        local = points['decided_at'].dt.tz_convert('America/Chicago')
+        points['local'] = local.dt.tz_localize(None)
+        points['label'] = local.dt.strftime('%b %d, %I:%M %p %Z')
+        first, latest = float(points['equity'].iloc[0]), float(points['equity'].iloc[-1])
+        change = latest - first
+        a, b, c = st.columns(3)
+        a.metric('Latest recorded equity', money(latest))
+        b.metric('Change since first saved point', f'{change:+,.2f} USD', f'{change / first:+.2%}' if first else None)
+        c.metric('Recorded valuations', len(points))
+        fig = go.Figure(go.Scatter(x=points['local'], y=points['equity'], mode='lines+markers', name='Paper equity', line=dict(color='#2563eb'), marker=dict(size=5), customdata=points['label'], hovertemplate='%{customdata}<br>Equity: $%{y:,.2f}<extra></extra>'))
+        if not executions.empty:
+            executions['executed_at'] = pd.to_datetime(executions['executed_at'], utc=True, errors='coerce')
+            for side, color, symbol in [('BUY', '#059669', 'triangle-up'), ('SELL', '#dc2626', 'triangle-down')]:
+                matched = executions[executions['side'].str.upper() == side].merge(points[['decided_at', 'local', 'equity', 'label']], left_on='executed_at', right_on='decided_at', how='inner')
+                if not matched.empty:
+                    fig.add_trace(go.Scatter(x=matched['local'], y=matched['equity'], mode='markers', name=side, marker=dict(color=color, symbol=symbol, size=11), text=matched['ticker'] + ' · ' + matched['label'], hovertemplate='%{text}<br>Portfolio equity: $%{y:,.2f}<extra></extra>'))
+        fig.update_layout(template='plotly_white', height=360, margin=dict(l=15,r=15,t=15,b=15), yaxis=dict(tickprefix='$', tickformat=',.2f', autorange=True), xaxis=dict(title='Central Time (Illinois)', tickformat='%b %d %I:%M %p', range=[cutoff.tz_convert('America/Chicago').tz_localize(None), now.tz_convert('America/Chicago').tz_localize(None)]), legend=dict(orientation='h'))
+        st.plotly_chart(fig, use_container_width=True, key='bot_rolling_24h')
+        st.caption(f"Last saved valuation: {points['label'].iloc[-1]}. Refreshes every 60 seconds while open. Values are recorded at bot decision times, not live ticks. Trade markers appear when execution and valuation timestamps match. Lines connect recorded points; gaps are not measured returns.")
+
+    last_24_hours_chart()
+
     st.subheader('Bot portfolio & trading history')
     a, b = st.columns([1, 1.3])
     with a:
