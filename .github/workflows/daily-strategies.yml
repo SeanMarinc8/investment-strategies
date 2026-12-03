@@ -1,9 +1,6 @@
 name: Daily Strategy Lab Update
 
 on:
-  schedule:
-    # 22:00 UTC is after US market close in both EST and EDT.
-    - cron: '0 22 * * 1-5'
   workflow_dispatch:
 
 permissions:
